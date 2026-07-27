@@ -248,13 +248,6 @@ class OpenAiMCPClient():
                 )
 
             raise
-    
-    # async def connect_to_stdio(self, server_config: dict) -> tuple[ClientSession, types.ListToolsResult, str]:
-    #     server_params = StdioServerParameters(**server_config)
-    #     read_stream, write_stream = await self._resources.enter_async_context(stdio_client(server_params))
-    #     session = await self._resources.enter_async_context(ClientSession(read_stream, write_stream))
-    #     initialize_result = await session.initialize()
-    #     return session, await session.list_tools(), initialize_result.instructions or ""
 
     async def call_func(self, name: str, parameters: dict[str, Any]) -> list[Any]:
         """Call OpenAI-style function calls: {name: ..., parameters: {...}}."""
@@ -266,9 +259,6 @@ class OpenAiMCPClient():
         results.append(jsonable_encoder(raw_results))
         return results
 
-    # async def close(self) -> None:
-    #     """Close sessions and network transports after all tool calls are complete."""
-    #     await self._resources.aclose()
     async def close(self) -> None:
         for server_name, resources in (self._server_resources.items()):
             try:

@@ -75,13 +75,6 @@ class AzureOpenAIChatClient:
             for tool_call in message.tool_calls:
                 arguments = json.loads(tool_call.function.arguments or "{}")
                 result = await tool_executor(tool_call.function.name, arguments)
-                # agent_steps.append(
-                #     AgentStep(
-                #         tool_name=tool_call.function.name,
-                #         arguments=arguments,
-                #         result=result,
-                #     )
-                # )
                 working_messages.append(
                     {
                         "role": "tool",
