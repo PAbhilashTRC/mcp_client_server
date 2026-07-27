@@ -1,15 +1,15 @@
 import json
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import asynccontextmanager
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.llm.open_ai import AzureOpenAIChatClient
-from app.model import UserQuery
+from app.model import MCPConfig, UserQuery
 from .mcp_client.mcp_client import OpenAiMCPClient
 
-app = FastAPI()
 CONFIG_PATH = get_settings().mcp_config_path
 
 @asynccontextmanager
@@ -19,10 +19,10 @@ async def lifespan(app: FastAPI):
     app.state.mcp_client = client
     app.state.openai_client = openai_client
 
-    app.state.mcp_results = await client.run()
-    if "Error" in app.state.mcp_results:
-        print("MCP connection failed:", app.state.mcp_results["Error"])
+    app.state.mcp_results = await client.read_and_run()
+    print("Connected MCP servers: ",app.state.mcp_results["connected_servers"])
 
+    print("Unreachable MCP servers: ",app.state.mcp_results["unreachable_servers"])
     try:
         yield
     finally:
@@ -32,6 +32,13 @@ app = FastAPI(lifespan=lifespan)
 @app.get("/")
 async def root():
     return app.state.mcp_results
+
+@app.post("/server/add")
+async def add_server(server_config: dict[str, MCPConfig]):
+    response = await app.state.mcp_client.add_mcp_servers(server_config)
+    if "error" in response:
+        raise HTTPException(status_code=500, detail=response["error"])
+    return JSONResponse(status_code=200, content=response)
 
 @app.post("/user_query")
 async def handle_user_query(user_query: UserQuery):

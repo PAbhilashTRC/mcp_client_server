@@ -1,10 +1,5 @@
 {
     "mcp_servers": {
-        "RAG":{
-            "url": "http://localhost:8200/fieldOn_rag/mcp",
-            "type": "http",
-            "mode": "streamable"
-        },
         "Gmail": {
             "command": "C:\\Users\\PAbhilash\\Documents\\FastAPI\\gmail-mcp\\.venv\\Scripts\\python.exe",
             "args": [
@@ -14,10 +9,17 @@
             "type": "stdio"
         },
         "outlook": {
+            "type": "stdio",
             "command": "C:\\Users\\PAbhilash\\Documents\\FastAPI\\.gmail\\Scripts\\python.exe",
-            "args": ["-m", "outlook_mcp_server"],
-            "type": "stdio"
-            }
-
+            "args": [
+                "-m",
+                "outlook_mcp_server"
+            ]
+        },
+        "FieldOn": {
+            "type": "http",
+            "url": "http://localhost:8200/fieldOn_rag/mcp",
+            "mode": "streamable"
+        }
     }
 }
