@@ -1,4 +1,3 @@
-
 def warn(*args, **kwargs):
     pass
 from asyncio import CancelledError
@@ -39,6 +38,7 @@ class OpenAiMCPClient():
         self.connected_servers: list[str] = []
         self.unreachable_servers: list[dict[str, Any]] = []
         self.instructions_by_server: dict[str, str] = {}
+        self.tools_by_server: dict[str, list[dict[str, Any]]] = {}
 
     
     async def read_and_run(self) -> dict[str, Any]:
@@ -52,6 +52,7 @@ class OpenAiMCPClient():
         self.available_tools = []
         self.unreachable_servers = []
         self.connected_servers = []
+        self.tools_by_server = {}
 
         for server_name, server_config in config.get("mcp_servers", {}).items():
             # 1. Capture the return value from the server initialization
@@ -109,6 +110,7 @@ class OpenAiMCPClient():
                     # self.available_tools.append(openai_tool)
                     self.tool_to_session[tool_name] = session
                 self.connected_servers.append(server_name)
+                self.tools_by_server[server_name] = open_ai_tools
                 print(f"Connected to {server_name}: {len(tools_result.tools)} tools")
                 return open_ai_tools, instructions or ""
             except CancelledError as exc:
@@ -248,13 +250,6 @@ class OpenAiMCPClient():
                 )
 
             raise
-    
-    # async def connect_to_stdio(self, server_config: dict) -> tuple[ClientSession, types.ListToolsResult, str]:
-    #     server_params = StdioServerParameters(**server_config)
-    #     read_stream, write_stream = await self._resources.enter_async_context(stdio_client(server_params))
-    #     session = await self._resources.enter_async_context(ClientSession(read_stream, write_stream))
-    #     initialize_result = await session.initialize()
-    #     return session, await session.list_tools(), initialize_result.instructions or ""
 
     async def call_func(self, name: str, parameters: dict[str, Any]) -> list[Any]:
         """Call OpenAI-style function calls: {name: ..., parameters: {...}}."""
@@ -266,9 +261,6 @@ class OpenAiMCPClient():
         results.append(jsonable_encoder(raw_results))
         return results
 
-    # async def close(self) -> None:
-    #     """Close sessions and network transports after all tool calls are complete."""
-    #     await self._resources.aclose()
     async def close(self) -> None:
         for server_name, resources in (self._server_resources.items()):
             try:
