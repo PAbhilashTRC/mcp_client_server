@@ -1,5 +1,15 @@
 {
     "mcp_servers": {
+        "FieldOn": {
+            "type": "http",
+            "url": "http://localhost:8200/fieldOn_rag/mcp",
+            "mode": "streamable"
+        },
+        "Layouts": {
+            "type": "http",
+            "url": "http://localhost:8300/multiLayout/mcp",
+            "mode": "streamable"
+        },
         "Gmail": {
             "command": "C:\\Users\\PAbhilash\\Documents\\FastAPI\\gmail-mcp\\.venv\\Scripts\\python.exe",
             "args": [
@@ -15,11 +25,6 @@
                 "-m",
                 "outlook_mcp_server"
             ]
-        },
-        "FieldOn": {
-            "type": "http",
-            "url": "http://localhost:8200/fieldOn_rag/mcp",
-            "mode": "streamable"
         }
     }
 }
