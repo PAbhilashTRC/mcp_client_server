@@ -1,5 +1,5 @@
 
-from typing import Any, Union
+from typing import Any, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict
 
@@ -51,24 +51,122 @@ class AnswerWithTools(BaseModel):
         description="Optional list of UI structural layout changes if the query requires modifying the screen display."
     )
 
-class DetailOnly(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    
-    detail: str = Field(
-        description="A simple error, clarification, or fallback message when full tool execution is not possible."
-    )
+"""
+Pydantic models equivalent to the OpenAI RESPONSE_FORMAT JSON schema,
+adapted for use as a structured output_schema in a Google ADK Agent.
 
-class ArcgisQueryResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    
-    item: AnswerWithTools | DetailOnly = Field(
-        description="The wrapped response object. Contains either a complete structural tool answer OR a detail-only fallback message."
-    )
+Usage with ADK:
 
-class AgentStep(BaseModel):
-    tool_name: str
-    arguments: dict[str, Any]
-    result: dict[str, Any]
+    from google.adk.agents import Agent
+    from query_response_models import AgentResponse
+
+    agent = Agent(
+        name="arcgis_query_agent",
+        model="gemini-2.5-flash",
+        instruction="...",
+        output_schema=AgentResponse,   # ADK will validate/parse the model output against this
+    )
+"""
+
+class QueryParams(BaseModel):
+    """Mirrors the 'params' object in the original schema."""
+    where: Optional[str] = None
+    fullText: Optional[str] = None
+    objectIds: Optional[str] = None
+    outFields: Optional[str] = None
+    inSR: Optional[str] = None
+    defaultSR: Optional[str] = None
+    f: Optional[Literal["json", "pjson"]] = None
+    returnGeometry: bool
+    maxAllowableOffset: Optional[str] = None
+    geometryPrecision: Optional[str] = None
+    resultRecordCount: Optional[int] = None
+    geometry: Optional[str] = None
+    geometryType: Optional[
+        Literal[
+            "esriGeometryPoint",
+            "esriGeometryMultipoint",
+            "esriGeometryPolyline",
+            "esriGeometryPolygon",
+            "esriGeometryEnvelope",
+        ]
+    ] = None
+    spatialRel: Optional[
+        Literal[
+            "esriSpatialRelIntersects",
+            "esriSpatialRelContains",
+            "esriSpatialRelCrosses",
+            "esriSpatialRelEnvelopeIntersects",
+            "esriSpatialRelIndexIntersects",
+            "esriSpatialRelOverlaps",
+            "esriSpatialRelTouches",
+            "esriSpatialRelWithin",
+            "esriSpatialRelRelation",
+        ]
+    ] = None
+    distance: Optional[float] = None
+    units: Optional[
+        Literal[
+            "esriSRUnit_Foot",
+            "esriSRUnit_Meter",
+            "esriSRUnit_Kilometer",
+            "esriSRUnit_StatuteMile",
+            "esriSRUnit_NauticalMile",
+            "esriSRUnit_USNauticalMile",
+        ]
+    ] = None
+    relationParam: Optional[str] = None
+    outSR: Optional[str] = None
+    havingClause: Optional[str] = None
+    gdbVersion: Optional[str] = None
+    historicMoment: Optional[int] = Field(
+        default=None, description="Epoch timestamp in milliseconds"
+    )
+    time: Optional[str] = Field(
+        default=None, description="Time instant or time extent string/range"
+    )
+    multipatchOption: Optional[
+        Literal["xyFootprint", "stripMaterials", "embedMaterials", "externalizeTextures"]
+    ] = None
+    returnDistinctValues: bool
+    returnExtentOnly: bool
+    returnCountOnly: bool
+    returnIdsOnly: bool
+    returnZ: bool
+    returnM: bool
+
+
+class LayerQueryItem(BaseModel):
+    """Successful result branch — mirrors the first 'anyOf' option."""
+
+    layer_id: int
+    layer_name: str
+    url_path: str = Field(description="Relative path, e.g., /1/query")
+    params: QueryParams
+    reasoning_summary: str
+    assumptions: List[str]
+    layouts: Layouts
+    tools_used: list[str] = Field(
+            description="A list of the names of the backend tools or agents invoked during this execution step."
+        )
+
+class LayerQuery(BaseModel):
+    layer_id: int
+    layer_name: str
+    url_path: str = Field(description="Relative path, e.g., /1/query")
+    params: QueryParams
+
+class ErrorDetail(BaseModel):
+    """Error branch — mirrors the second 'anyOf' option."""
+
+    detail: str
+
+class LayerQueryResponse(BaseModel):
+    item: Union[LayerQuery, ErrorDetail]
+class AgentResponse(BaseModel):
+    """Top-level response object — mirrors the root schema's 'item' wrapper."""
+
+    item: Union[LayerQueryItem, ErrorDetail]
 
 class MCPConfig(BaseModel):
     type: str
@@ -77,5 +175,11 @@ class MCPConfig(BaseModel):
     command: str | None = None
     args: list[str] | None = None
     env: dict[str, str] | None = None
+
+class AgentStep(BaseModel):
+    tool_name: str
+    arguments: dict[str, Any]
+    result: dict[str, Any]
+
 class UserQuery(BaseModel):
     query: str

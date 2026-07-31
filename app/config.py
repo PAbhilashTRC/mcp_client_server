@@ -1,14 +1,20 @@
+from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from dotenv import load_dotenv
 from functools import lru_cache
+
+from dotenv import load_dotenv
+
+
 load_dotenv()
+
 
 PLACEHOLDER_AZURE_OPENAI_ENDPOINTS = {
     "https://your-resource.openai.azure.com",
     "https://your-resource.openai.azure.com/",
 }
+
 
 def _as_int(name: str, default: int) -> int:
     value = os.getenv(name)
@@ -30,12 +36,24 @@ def _as_bool(name: str, default: bool) -> bool:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
+
 @dataclass(frozen=True)
 class Settings:
+    app_name: str
+    app_host: str
+    app_port: int
+    log_level: str
     azure_openai_api_key: str
     azure_openai_endpoint: str
     azure_openai_deployment: str
     azure_openai_api_version: str
+    esri_feature_server_url: str
+    esri_portal_url: str | None
+    esri_portal_username: str | None
+    esri_portal_password: str | None
+    esri_portal_referer: str
+    esri_portal_token_expiration: int  # in minutes
+    esri_geocode_url: str
     default_result_record_count: int
     max_features_for_answer: int
     query_timeout_seconds: int
@@ -68,14 +86,21 @@ class Settings:
             missing.append("AZURE_OPENAI_DEPLOYMENT")
         if not self.azure_openai_api_version:
             missing.append("AZURE_OPENAI_API_VERSION")
+        if not self.esri_feature_server_url:
+            missing.append("ESRI_FEATURE_SERVER_URL")
 
         if missing:
             joined = ", ".join(missing)
             raise ValueError(f"Missing required environment variables: {joined}")
-        
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     settings = Settings(
+        app_name=os.getenv("APP_NAME", "ESRI Agentic Query Service"),
+        app_host=os.getenv("APP_HOST", "0.0.0.0"),
+        app_port=_as_int("APP_PORT", 8000),
+        log_level=os.getenv("LOG_LEVEL", "INFO"),
         azure_openai_api_key=os.getenv("AZURE_OPENAI_API_KEY", ""),
         azure_openai_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT", "").rstrip("/"),
         azure_openai_deployment=os.getenv("AZURE_OPENAI_DEPLOYMENT", ""),
@@ -83,6 +108,16 @@ def get_settings() -> Settings:
             "AZURE_OPENAI_API_VERSION",
             "2024-12-01-preview",
         ),
+        esri_feature_server_url=os.getenv("ESRI_FEATURE_SERVER_URL", "").rstrip("/"),
+        esri_portal_url=(os.getenv("ESRI_PORTAL_URL") or "").rstrip("/") or None,
+        esri_portal_username=os.getenv("ESRI_PORTAL_USERNAME") or None,
+        esri_portal_password=os.getenv("ESRI_PORTAL_PASSWORD") or None,
+        esri_portal_referer=os.getenv("ESRI_PORTAL_REFERER", "http://localhost:8000"),
+        esri_portal_token_expiration=_as_int("ESRI_PORTAL_TOKEN_EXPIRATION", 1440),  # in minutes
+        esri_geocode_url=os.getenv(
+            "ESRI_GEOCODE_URL",
+            "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
+        ).rstrip("/"),
         default_result_record_count=_as_int("DEFAULT_RESULT_RECORD_COUNT", 25),
         max_features_for_answer=_as_int("MAX_FEATURES_FOR_ANSWER", 10),
         query_timeout_seconds=_as_int("QUERY_TIMEOUT_SECONDS", 30),

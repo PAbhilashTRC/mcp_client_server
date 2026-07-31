@@ -1,100 +1,51 @@
-# MCP Client
+# MCP Agent Orchestrator (Google ADK)
 
-A configuration-driven **Model Context Protocol (MCP) Client** built with **FastAPI** that enables Large Language Models (LLMs) to discover and invoke tools hosted by one or more MCP servers.
-
-The client reads server definitions from an MCP configuration file, establishes connections using supported transports, discovers available tools, and exposes REST APIs for interacting with the connected MCP ecosystem.
-
-The application supports both local and remote MCP servers while providing a unified interface for tool discovery and execution.
+A **Google Agent Development Kit (ADK)** application, built with **FastAPI**, that answers user requests by running a fixed three-stage agent pipeline: an ArcGIS/Esri agent, an MCP domain-agent orchestrator, and a final response formatter.
 
 ---
 
-# Why This Project Exists
+# Workflow
 
-Modern LLM applications often require access to external tools such as Gmail, Outlook, databases, GIS services, or custom enterprise applications.
+Every request goes through the same three stages, in this order:
 
-Instead of implementing separate integrations for every tool, this project uses the **Model Context Protocol (MCP)** as a standard interface between the LLM and external services.
-
-The client is responsible for:
-
-1. Reading MCP server configurations.
-2. Connecting to one or more MCP servers.
-3. Discovering available tools.
-4. Executing tool requests.
-5. Returning responses through REST APIs.
-
----
-
-# Main Flow
+![alt text](esri_first_then_mcp_orchestrator_pipeline.png)
 
 ```text
-                FastAPI Server
-                      │
-                      ▼
-                 MCP Client
-                      │
-          Read MCP Configuration
-                      │
-                      ▼
-         Connect to MCP Server(s)
-                      │
-          Discover Available Tools
-                      │
-                      ▼
-        User Request to REST API (/user_query)
-                      |
-                      ▼
-          LLM Selects Required Tool
-                      │
-                      ▼
-             Execute MCP Tool
-                      │
-                      ▼
-           Tool Response Returned
-                      │
-                      ▼
-               API Response
-```
-
----
-
-# Features
-
-* Configuration-driven MCP server connections
-* Supports multiple MCP servers
-* Automatic tool discovery
-* Tool invocation through MCP
-* Supports STDIO transport
-* Supports Streamable HTTP transport
-* Built using FastAPI
-* Easy integration with LLM-based applications
-
----
-
-# Architecture
-
-```
-                  +----------------+
-                  |     Client     |
-                  +--------+-------+
-                           |
-                           |
-                 REST API (FastAPI)
-                           |
+                     FastAPI Server
+                           │
                            ▼
-                  +----------------+
-                  |   MCP Client    |
-                  +--------+-------+
-                           |
-          +----------------+----------------+
-          |                                 |
-          ▼                                 ▼
-   STDIO Transport                 Streamable HTTP
-          |                                 |
-          ▼                                 ▼
-     MCP Server A                     MCP Server B
-          |                                 |
-     Available Tools                  Available Tools
+              User Request to REST API (/user_query)
+                           │
+                           ▼
+                  esri_Arcgis_agent (LlmAgent)
+       discovers layers/fields, geocodes addresses,
+       builds + validates a query, runs it against
+       the live ArcGIS FeatureServer
+                           │
+                real feature results (or "not applicable")
+                           ▼
+                   mcp_orchestrator (LlmAgent)
+       calls only the MCP domain agents this request
+       needs (RAG, email, Outlook, etc.), optionally
+       forwarding the ArcGIS result into one of them
+                           │
+                           ▼
+                   formatter_agent (LlmAgent)
+       output_schema enforced, no tools - produces the
+       final structured, schema-validated response
+                           │
+                           ▼
+                     API Response
 ```
+
+**Stage 1 - `esri_Arcgis_agent`**
+Runs first, for every request. It has its own tools (layer discovery, field/domain lookup, geocoding) and uses them to decide which ArcGIS layer and query parameters answer the request. Once it produces a final query spec, an `after_model_callback` extracts and validates that spec against a Pydantic schema, normalizes it, and executes the real `/query` call against the ArcGIS FeatureServer - so the next stage receives actual feature data, not just a query description.
+
+**Stage 2 - `mcp_orchestrator`**
+Runs second and sees stage 1's result already in the conversation/session state. It has one tool per configured MCP server (e.g. RAG, email, Outlook) and calls only the ones the request actually needs. If the request asks for the ArcGIS data to be delivered somewhere (e.g. emailed), it forwards that data into the relevant tool call.
+
+**Stage 3 - `formatter_agent`**
+Runs last, has no tools, and has `output_schema` set - so its output is always a structured, schema-validated response, regardless of how many (or how few) tools the earlier stages used.
 
 ---
 
@@ -104,12 +55,19 @@ The client is responsible for:
 mcp_client/
 │
 ├── app/
-│   ├── llm/prompts.py
-│   ├── llm/open_ai.py
-│   ├── mcp_client/mcp_client.py
-│   ├── mcp_client/mcp_config.json
+│   ├── llm/
+│   │   ├── prompt.py              # QUERY_AGENT_SYSTEM_PROMPT, ANSWER_PROMPT
+│   │   ├── esri_client.py         # EsriClient: layer/field/domain/geocode tools + run_query
+│   │   └── esri_agent.py          # build_esri_arcgis_agent + validation/execution callback
+│   │
+│   ├── mcp_client/
+│   │   ├── mcp_client.py
+│   │   └── mcp_config.json
+│   │
+│   ├── model.py                   # AgentResponse / LayerQueryResponse (Pydantic)
+│   ├── adk_orchestrator.py        # build_lemur_esri_agent, build_domain_agents,
+│   │                               # build_mcp_orchestrator, build_root_agent
 │   ├── config.py
-│   ├── model.py
 │   └── main.py
 │
 ├── .env
@@ -125,8 +83,11 @@ mcp_client/
 * FastAPI 0.115.0
 * Uvicorn 0.29.0
 * MCP Python SDK 2.0.0b1
-* Azure OpenAI
-* Access to one or more MCP servers
+* Google Agent Development Kit (`google-adk`)
+* LiteLLM (backs the `LiteLlm` model wrapper used for Azure OpenAI)
+* Pydantic v2
+* An Azure OpenAI deployment with tool/function-calling support
+* Access to one or more MCP servers, and to an ArcGIS FeatureServer
 
 ---
 
@@ -135,7 +96,7 @@ mcp_client/
 ## 1. Clone the repository
 
 ```bash
-git clone https://github.com/PAbhilashTRC/mcp_client_server.git 
+git clone https://github.com/PAbhilashTRC/mcp_client_server.git
 
 cd mcp_client_server
 ```
@@ -166,25 +127,36 @@ pip install -r requirements.txt
 
 ## 4. Configure Environment Variables
 
-Add 
-```
-.env
-```
+Add a `.env` file with:
 
-Add AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_API_VERSION and MCP_CONFIG
+```
+AZURE_OPENAI_API_KEY=...
+AZURE_OPENAI_ENDPOINT=...
+AZURE_OPENAI_DEPLOYMENT=...
+AZURE_OPENAI_API_VERSION=...
+MCP_CONFIG=./app/mcp_client/mcp_config.json
+
+# Read internally by LiteLlm (google.adk.models.lite_llm) for the
+# "azure/<deployment-name>" model string - keep in sync with the vars above
+AZURE_API_KEY=...
+AZURE_API_BASE=...
+AZURE_API_VERSION=...
+
+# ArcGIS
+ESRI_FEATURE_SERVER_URL=...
+ESRI_GEOCODE_URL=...
+```
 
 ---
 
 # MCP Configuration File
 
-The client loads MCP server definitions from an MCP configuration file.
-
-Example:
+`mcp_orchestrator` builds one domain agent per entry in this file - the ArcGIS agent is not part of it and is configured separately.
 
 ```json
 {
     "mcp_servers": {
-        "RAG":{
+        "RAG": {
             "url": "http://localhost:8200/fieldOn_rag/mcp",
             "type": "http",
             "mode": "streamable"
@@ -193,13 +165,10 @@ Example:
             "command": "python",
             "args": ["-m", "outlook_mcp_server"],
             "type": "stdio"
-            }
+        }
     }
 }
-
 ```
-
-Each server entry specifies the type and connection details (url, command, args) required to establish communication with the MCP server.
 
 ---
 
@@ -207,44 +176,23 @@ Each server entry specifies the type and connection details (url, command, args)
 
 ## STDIO
 
-Used for launching local MCP servers as child processes.
-
-Suitable for:
-
-* Local development
-* Desktop applications
-* Local Python tools
-
-Example:
+For local MCP servers launched as child processes.
 
 ```json
 {
   "type": "stdio",
   "command": "python",
-  "args": [
-    "-m",
-    "gmail_mcp"
-  ]
+  "args": ["-m", "gmail_mcp"]
 }
 ```
 
----
-
 ## Streamable HTTP
 
-Used for connecting to remote MCP servers over HTTP.
-
-Suitable for:
-
-* Cloud-hosted MCP servers
-* Enterprise deployments
-* Shared tool services
-
-Example:
+For remote MCP servers over HTTP.
 
 ```json
 {
-  "type": "streamable-http",
+  "type": "http",
   "mode": "streamable",
   "url": "https://example.com/mcp"
 }
@@ -254,13 +202,9 @@ Example:
 
 # Running the FastAPI Server
 
-Start the development server:
-
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-
-After the server starts:
 
 ```
 Application
@@ -269,60 +213,20 @@ http://localhost:8000
 
 ---
 
-# Connecting to MCP Servers
-
-During application startup:
-
-1. The client loads the MCP configuration file.
-2. Reads each configured server.
-3. Creates the appropriate transport.
-4. Establishes the connection.
-5. Discovers available tools.
-6. Registers discovered tools for execution.
-
-Once initialized, the client can invoke tools hosted by any connected MCP server.
-
----
-
-# Tool Discovery & Invocation
-
-The client follows the MCP tool execution lifecycle:
-
-```
-User Request
-      │
-      ▼
-LLM Determines Tool
-      │
-      ▼
-Lookup Tool
-      │
-      ▼
-Execute MCP Tool
-      │
-      ▼
-Receive Tool Result
-      │
-      ▼
-Generate Final Response
-```
-
-This workflow abstracts communication with multiple MCP servers behind a single interface, allowing the LLM to interact with external capabilities without needing to manage individual server connections.
-
----
-
 # API Endpoints
 
-| Method | Endpoint  | Description                                                                     |
-| ------ | --------- | ------------------------------------------------------------------------------- |
-| POST   | `/user_query`   | Sends a user request to the LLM, allowing it to invoke MCP tools when required. |
+| Method | Endpoint      | Description                                                                                             |
+| ------ | ------------- | --------------------------------------------------------------------------------------------------------- |
+| POST   | `/user_query` | Runs the request through `esri_Arcgis_agent` -> `mcp_orchestrator` -> `formatter_agent` and returns the final structured response. |
 
 ---
 
 # Limitations
 
-* Supports only the transports implemented by the client.
-* MCP servers must be reachable and correctly configured.
-* Authentication depends on the capabilities of the target MCP server.
-* Tool names should be unique across connected servers to avoid conflicts.
-* Invalid MCP configuration files prevent successful initialization.
+* **`esri_Arcgis_agent` runs on every request, unconditionally.** It's a fixed pipeline stage, not something `mcp_orchestrator` opts into - so even a request with no ArcGIS relevance still passes through this stage. Its prompt should recognize clearly irrelevant requests and return quickly without running its discovery tools, but there is still at least one extra LLM call per request.
+* **ADK disables tool use on any agent that sets `output_schema` directly.** This is why ArcGIS query validation happens inside an `after_model_callback` on `esri_Arcgis_agent` rather than via `output_schema` on that agent itself. Only `formatter_agent` (which has no tools) uses `output_schema` directly.
+* **Only `/query` endpoints are executed.** Any other generated `url_path` is rejected during normalization, by design.
+* MCP servers must be reachable and correctly configured; authentication depends on what each target MCP server supports.
+* Tool and agent names must be unique across connected servers to avoid conflicts.
+* An invalid MCP configuration file prevents successful startup.
+* `mcp_orchestrator` has no ArcGIS tool of its own - it can only reference the result `esri_Arcgis_agent` already produced earlier in the same turn, not issue new ArcGIS queries.

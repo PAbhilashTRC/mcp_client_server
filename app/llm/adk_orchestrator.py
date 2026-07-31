@@ -27,10 +27,18 @@ SequentialAgent still has a job: always run a layout/formatting step
 LAST, after however many domain-agent calls the orchestrator made. That
 part genuinely is fixed and unconditional, so SequentialAgent fits it.
 
-    START -> task_orchestrator (calls arcgis_agent / email_agent /
-              outlook_agent / rag_agent as needed, in whatever order and
-              combination the query calls for)
-          -> layout_agent (output_schema enforced, no tools)
+Correction (v3): esri_Arcgis_agent is its own top-level pipeline stage, not
+a tool inside mcp_orchestrator. It always runs first, unconditionally, for
+every request. mcp_orchestrator (renamed from task_orchestrator) only
+chains the *other* domain agents - RAG, email, Outlook - and can forward
+esri_Arcgis_agent's already-computed result into one of them. The fixed
+order is:
+
+    START -> esri_Arcgis_agent (own tools + validation callback, runs the
+              real ArcGIS query)
+          -> mcp_orchestrator (calls RAG / email / outlook domain agents
+              as needed, may reference esri_Arcgis_agent's result)
+          -> formatter_agent (output_schema enforced, no tools)
           -> END
 """
 
@@ -48,7 +56,11 @@ from google.adk.tools.mcp_tool.mcp_session_manager import (
     StreamableHTTPConnectionParams,
 )
 from mcp import StdioServerParameters
-
+from app.llm.prompt import QUERY_AGENT_SYSTEM_PROMPT, ANSWER_PROMPT, RESPONSE_FORMAT
+from app.llm.esri_client import EsriClient
+from app.config import get_settings
+from app.model import AgentResponse, LayerQueryResponse
+from app.llm.esri_agent import build_esri_arcgis_agent
 
 def _connection_params_for(server_cfg: dict):
     """Same branch you already have in mcp_client.py's connect(), just
@@ -72,6 +84,17 @@ def _connection_params_for(server_cfg: dict):
             return SseConnectionParams(url=server_cfg["url"])
         raise ValueError(f"Unsupported http mode: {mode}")
     raise ValueError(f"Unsupported MCP server type: {server_type}")
+
+
+def build_lemur_esri_agent(model: LiteLlm) -> LlmAgent:
+    """Validated ArcGIS agent: tool-calling loop for layer/field discovery,
+    then after_model_callback extracts/validates/normalizes the model's final
+    query spec and executes it against the real FeatureServer. Runs as its
+    own top-level stage in build_root_agent's SequentialAgent, before
+    mcp_orchestrator - not as one of mcp_orchestrator's tools. The result
+    the next stage sees is the actual feature data - see esri_agent.py for
+    the validation/execution steps."""
+    return build_esri_arcgis_agent(model=model, settings=get_settings())
 
 
 def build_domain_agents(config_path: str | Path, model: LiteLlm) -> dict[str, LlmAgent]:
@@ -110,46 +133,72 @@ def build_domain_agents(config_path: str | Path, model: LiteLlm) -> dict[str, Ll
     return agents
 
 
-def build_task_orchestrator(config_path: str | Path, model: LiteLlm) -> LlmAgent:
+def build_mcp_orchestrator(config_path: str | Path, model: LiteLlm) -> LlmAgent:
+    """Domain-agent orchestrator. Deliberately does NOT include esri_Arcgis_agent
+    as a tool - esri_Arcgis_agent is its own top-level pipeline stage that
+    always runs before this agent (see build_root_agent), so its result is
+    already present in the conversation/session state by the time this agent
+    runs. This agent only chains the *other* domain agents (RAG, email,
+    Outlook, etc.), optionally forwarding the ArcGIS result into one of them."""
     domain_agents = build_domain_agents(config_path, model)
     return LlmAgent(
         model=model,
-        name="task_orchestrator",
-        description="Breaks a request into domain-agent calls and chains their results.",
+        name="mcp_orchestrator",
+        description=(
+            "Coordinates MCP domain tools (RAG/knowledge base, email, "
+            "Outlook, etc.) and, when needed, forwards ArcGIS results that "
+            "were already produced earlier in this turn."
+        ),
         instruction=(
-            "You have one tool per domain (ArcGIS, RAG/knowledge base, "
-            "email, Outlook, etc). Call only the ones a given request "
-            "actually needs - do not call every tool by default.\n\n"
-            "When a request has multiple steps, chain them: e.g. call the "
-            "ArcGIS agent to fetch asset data, then pass that data (asset "
-            "id/type/name/voltage class etc.) into the email or Outlook "
-            "agent's message body when the user asked you to send it "
-            "somewhere. Keep the data exact - don't summarize away fields "
-            "the user explicitly asked for.\n\n"
-            "Track which domain agents you actually used - the next step "
-            "needs that list to report back to the user."
+            "esri_Arcgis_agent already ran before you. Its result - the "
+            "real ArcGIS feature data, or an error - is already present "
+            "earlier in this conversation (also in state['esri_query_result']). "
+            "You have no ArcGIS tool yourself; do not attempt to query ArcGIS.\n\n"
+            "You have one tool per remaining MCP domain (RAG/knowledge base, "
+            "email, Outlook, etc). Call only the ones this request actually "
+            "needs - do not call every tool by default.\n\n"
+            "When the request needs the ArcGIS result delivered somewhere "
+            "(e.g. emailed), pass it into that tool's message body verbatim "
+            "- keep the data exact, don't summarize away fields the user "
+            "explicitly asked for.\n\n"
+            "Track which domain agents you actually used - the formatter "
+            "step needs that list to report back to the user."
         ),
         tools=[AgentTool(agent=agent) for agent in domain_agents.values()],
     )
 
 
 def build_root_agent(config_path: str | Path, model: LiteLlm, output_schema) -> SequentialAgent:
-    """output_schema: your ArcgisQueryResponse Pydantic model from main.py."""
-    layout_agent = LlmAgent(
+    """
+    Top-level pipeline - three fixed stages, always in this order:
+
+        esri_Arcgis_agent -> mcp_orchestrator -> formatter_agent
+
+    esri_Arcgis_agent is its own top-level stage, NOT a tool inside
+    mcp_orchestrator. It always runs first, for every request. Its
+    instruction/callback (see esri_agent.py) should short-circuit quickly
+    (no tool calls) when a request clearly doesn't need ArcGIS data, since
+    this stage is now unconditional rather than orchestrator-selected.
+
+    mcp_orchestrator runs second, sees esri_Arcgis_agent's result already in
+    the conversation/session state, and decides which remaining domain
+    agents (RAG, email, Outlook, etc.) - if any - are needed, optionally
+    forwarding the ArcGIS result into one of them.
+
+    formatter_agent always runs last (output_schema enforced, no tools) to
+    produce the final schema-validated response.
+
+    output_schema: your ArcgisQueryResponse Pydantic model from main.py.
+    """
+    esri_agent = build_lemur_esri_agent(model=model)
+    mcp_orchestrator = build_mcp_orchestrator(config_path, model)
+    formatter_agent = LlmAgent(
         model=model,
-        name="layout_agent",
-        instruction=(
-            "Take the orchestrator's result and shape it for the chat UI: "
-            "if the request was fulfilled, use the natural_answer + "
-            "tools_used shape (tools_used = the domain agents that were "
-            "actually called, e.g. ['arcgis_agent', 'email_agent']); "
-            "otherwise use the detail shape to explain what happened. "
-            "Do not add information that wasn't in the orchestrator's result."
-        ),
+        name="formatter_agent",
+        instruction=ANSWER_PROMPT,
         output_schema=output_schema,  # no tools/sub_agents alongside this
     )
     return SequentialAgent(
-        name="mcp_orchestrator",
-        sub_agents=[build_task_orchestrator(config_path, model), layout_agent],
+        name="root_pipeline",
+        sub_agents=[esri_agent, mcp_orchestrator, formatter_agent],
     )
-

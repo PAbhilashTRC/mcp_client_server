@@ -11,7 +11,7 @@ from google.genai import types
 
 from app.config import get_settings
 from app.llm.adk_orchestrator import build_root_agent
-from app.model import MCPConfig, UserQuery, ArcgisQueryResponse
+from app.model import AgentResponse, UserQuery, MCPConfig
 
 CONFIG_PATH = Path(get_settings().mcp_config_path)
 MODEL = LiteLlm(model=f"azure/{get_settings().azure_openai_deployment}")
@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
     app.state.session_service = InMemorySessionService()
     app.state.runner = Runner(
         app_name="mcp_orchestrator",
-        agent=build_root_agent(CONFIG_PATH, MODEL, ArcgisQueryResponse),
+        agent=build_root_agent(CONFIG_PATH, MODEL, AgentResponse),
         session_service=app.state.session_service,
     )
     yield
@@ -49,7 +49,7 @@ async def _run_query(query: str, user_id: str = "default") -> dict:
     # formatter_agent's output_schema means this should already be
     # schema-conformant JSON text - parse it so /user_query and /chat
     # return real JSON rather than a JSON-encoded string.
-    return ArcgisQueryResponse.model_validate_json(final_text).model_dump()
+    return AgentResponse.model_validate_json(final_text).model_dump()
 
 
 @app.get("/")
@@ -81,7 +81,7 @@ async def add_server(server_config: dict[str, MCPConfig]):
 
     app.state.runner = Runner(
         app_name="mcp_orchestrator",
-        agent=build_root_agent(CONFIG_PATH, MODEL, ArcgisQueryResponse),
+        agent=build_root_agent(CONFIG_PATH, MODEL, AgentResponse),
         session_service=app.state.session_service,
     )
     return JSONResponse(status_code=200, content={"message": "Servers updated successfully"})
