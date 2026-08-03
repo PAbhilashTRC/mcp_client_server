@@ -55,13 +55,12 @@ Runs last, has no tools, and has `output_schema` set - so its output is always a
 mcp_client/
 │
 ├── app/
-│   ├── llm/
+│   ├── lemur_esri/
 │   │   ├── prompt.py              # QUERY_AGENT_SYSTEM_PROMPT, ANSWER_PROMPT
 │   │   ├── esri_client.py         # EsriClient: layer/field/domain/geocode tools + run_query
 │   │   └── esri_agent.py          # build_esri_arcgis_agent + validation/execution callback
 │   │
 │   ├── mcp_client/
-│   │   ├── mcp_client.py
 │   │   └── mcp_config.json
 │   │
 │   ├── model.py                   # AgentResponse / LayerQueryResponse (Pydantic)

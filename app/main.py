@@ -10,7 +10,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 from app.config import get_settings
-from app.llm.adk_orchestrator import build_root_agent
+from app.adk_orchestrator import build_root_agent
 from app.model import AgentResponse, UserQuery, MCPConfig
 
 CONFIG_PATH = Path(get_settings().mcp_config_path)

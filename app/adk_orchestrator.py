@@ -1,39 +1,12 @@
 """
-Google ADK equivalent of mcp_orchestrator_graph.py.
-
-v2: agents-as-tools, not hierarchical sub_agent delegation.
-
-Why the change: hierarchical sub_agents + transfer_to_agent is a ONE-WAY
-handoff - once the coordinator transfers to arcgis_agent, arcgis_agent is
-the active agent for the rest of the turn. That's fine for "route once to
-the right specialist," but wrong for queries like:
-
-    "how many transformers were newly installed in Naperville this year...
-     give me asset id/type/name/voltage class... and email the list to X"
-
-which needs ArcGIS's *output* fed into an email call, in the same turn.
-transfer_to_agent can't express "come back to me after you're done."
-
-AgentTool can: it wraps a whole agent (with its own MCP toolset) as an
-ordinary callable tool. Calling it returns a result to the caller, exactly
-like any function call - so one orchestrator LlmAgent can:
-  1. call arcgis_agent (as a tool) -> get the asset list back
-  2. decide, from that result, to call email_agent (as a tool), passing
-     the list into the message body
-  3. only call rag_agent / outlook_agent if the query actually needs them
-all within its own normal tool-calling loop - no custom graph required.
-
-SequentialAgent still has a job: always run a layout/formatting step
-LAST, after however many domain-agent calls the orchestrator made. That
-part genuinely is fixed and unconditional, so SequentialAgent fits it.
-
-Correction (v3): esri_Arcgis_agent is its own top-level pipeline stage, not
+esri_Arcgis_agent is its own top-level pipeline stage, not
 a tool inside mcp_orchestrator. It always runs first, unconditionally, for
-every request. mcp_orchestrator (renamed from task_orchestrator) only
+every request. mcp_orchestrator only
 chains the *other* domain agents - RAG, email, Outlook - and can forward
 esri_Arcgis_agent's already-computed result into one of them. The fixed
 order is:
-
+    Eg : "how many transformers were newly installed in Naperville this year...
+             give me asset id/type/name/voltage class... and email the list to X (emailId)"
     START -> esri_Arcgis_agent (own tools + validation callback, runs the
               real ArcGIS query)
           -> mcp_orchestrator (calls RAG / email / outlook domain agents
@@ -48,7 +21,6 @@ from pathlib import Path
 from google.adk.agents import LlmAgent, SequentialAgent
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.tools.agent_tool import AgentTool
-# from google.adk.tools.mcp_tool import McpToolset
 from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.adk.tools.mcp_tool.mcp_session_manager import (
     SseConnectionParams,
@@ -56,11 +28,9 @@ from google.adk.tools.mcp_tool.mcp_session_manager import (
     StreamableHTTPConnectionParams,
 )
 from mcp import StdioServerParameters
-from app.llm.prompt import QUERY_AGENT_SYSTEM_PROMPT, ANSWER_PROMPT, RESPONSE_FORMAT
-from app.llm.esri_client import EsriClient
+from app.lemur_esri.prompt import ANSWER_PROMPT
 from app.config import get_settings
-from app.model import AgentResponse, LayerQueryResponse
-from app.llm.esri_agent import build_esri_arcgis_agent
+from app.lemur_esri.esri_agent import build_esri_arcgis_agent
 
 def _connection_params_for(server_cfg: dict):
     """Same branch you already have in mcp_client.py's connect(), just

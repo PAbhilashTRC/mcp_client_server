@@ -3,7 +3,8 @@
         "FieldOn": {
             "type": "http",
             "url": "http://localhost:8200/fieldOn_rag/mcp",
-            "mode": "streamable"
+            "mode": "streamable",
+            "instructions": "This MCP server provides search and document retrieval capabilities for deep research. Use the search tool to find relevant documents based on keywords, then use the fetch tool to retrieve complete document content with citations."
         },
         "Layouts": {
             "type": "http",

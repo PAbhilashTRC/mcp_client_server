@@ -47,8 +47,8 @@ from google.adk.models.lite_llm import LiteLlm
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
-from app.llm.esri_client import EsriClient
-from app.llm.prompt import QUERY_AGENT_SYSTEM_PROMPT
+from .esri_client import EsriClient
+from .prompt import QUERY_AGENT_SYSTEM_PROMPT
 from app.config import Settings
 from app.model import ErrorDetail, LayerQuery
 
